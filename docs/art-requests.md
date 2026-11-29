@@ -1895,5 +1895,15 @@ AI 生成的 Legend of Mir 风格的蓝紫发光椭圆光圈漩涡，没有用 W
 
 ## 5倍经验卷轴图标（feat/exp-scroll）
 - 文件：`public/assets/icons/shop_exp_scroll.png`，64×64 RGBA，可另附 @2x 128×128。
-- 现状：**占位图**。由 shop_summon_scroll 改色为金色并加绿色「×5」，待 AI 生成正式图标。
+- 原状曾为占位图（召唤卷轴改色加字）。正式图标已由 art/exp-scroll 交付，见文末专章。
 - 要求：卷轴展开，金色或经验绿色调，带「×5」或上升箭头的元素；与召唤卷轴明显区分；缩到 28px（倒计时图标尺寸）时仍可辨认。
+
+## 5倍经验卷轴正式图标（art/exp-scroll，2026-11-29）
+
+- 交付（AI 生成卷轴主体，×5 为矢量字叠字，非手绘描摹）：
+  - `public/assets/icons/shop_exp_scroll.png`：64×64 RGBA，透明底，覆盖原占位图。
+  - `public/assets/icons/shop_exp_scroll@2x.png`：128×128 RGBA。命名与物品图标一致（`文件名@2x.png` 与 1x 同目录）。`public/assets/icons/` 此前没有 @2x；`itemIconUrl` 只对 `assets/items/` 换 @2x，商城/角标仍走 64 图。本次未改逻辑，@2x 备高清接入。
+- 构图：竖向展开的金红轴头卷轴（上下各一根轴），中间绿金经验珠与金色向上箭头，底部轴杆上叠清晰绿色「×5」（金描边）。与召唤卷轴（左上横轴、斜向展开、红色召唤阵）剪影和主色都明显不同，不是改色加字。
+- 自检：64×64、128×128、44×44 三档 Read，×5 与竖卷轴形状可辨。商城/背包用 64；任务要求的桌面角标与手机挂机按钮左侧角标按 44 检查通过。实际 DOM 角标里的 `<img>` 是 24×24（`ExpScrollBadge.ts`），24px 时「×5」仍勉强可认、箭头缩成小金点；若以后觉得角标偏紧，可把角标图加大，本次未改逻辑。
+- 引用未改：`src/shop/catalog.ts` 的 `exp_scroll`、`src/ui/ExpScrollBadge.ts` 仍指向同名 64 文件。
+- 预览：`docs/exp-scroll-preview/exp_scroll_compare.jpg`（召唤卷轴 | 旧占位经验卷 | 新经验卷，下排 44px 缩小）。副本 `/workspace/shared-gap/exp-scroll/`。
