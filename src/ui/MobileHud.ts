@@ -19,7 +19,7 @@ import { fmtExp } from '../data/expCurve';
 import type { BattleScene } from '../scenes/BattleScene';
 import type { Hud } from './Hud';
 import { applyDomSkin } from './domSkin';
-import { joyClamp, joyDir, inJoyZone } from './joyMath';
+import { joyClamp, joyDir, inJoyZone, joyDragged } from './joyMath';
 import { PotBarDom, POT_POP_CSS } from './potBar';
 /**
  * 手机专用 HUD（DOM 层，CSS 像素 + safe-area）：只替换显示/输入层，所有动作都转发给 BattleScene.onKey / dx,dy，
@@ -107,32 +107,46 @@ export class MobileHud {
     // 右上：功能图标，每个功能只出现一次
     const top = this.el('div', r, 'ctl'); top.id = 'mh-top';
     const icon = (ic: string, label: string, k: string, id: string) => { const e = this.btn(top, `<span class="ic">${ic}</span>${label}`, () => b.onKey(k)); e.dataset.id = id; return e; };
-    icon('🎒', '角色', 'B', 'bag'); icon('📜', '技能', 'K', 'skills'); icon('<img class="ici" src="assets/items/INV_Misc_Bag_08.png" alt="">', '悬赏', 'Q', 'quests'); // bounty-icon：🎯 改用 art/bounty-icon 通缉令图标 icon('🗺', '传送', 'M', 'map'); // 地图面板即传送界面（点已到达入口传送）
+    icon('🎒', '角色', 'B', 'bag'); icon('📜', '技能', 'K', 'skills'); icon('<img class="ici" src="assets/items/bounty-icon.png" alt="">', '悬赏', 'Q', 'quests'); // 通缉令图标（文件已从 INV_Misc_Bag_08.png 更名为 bounty-icon.png） icon('🗺', '传送', 'M', 'map'); // 地图面板即传送界面（点已到达入口传送）
     // 商人/传送合并为右下「对话/进入」键（城里 T 与 W 同为 townUse；战斗地图没有商人），不再单列商店图标
     { const e = this.btn(top, '<span class="ic">🏯</span>回城', () => { const en = b.entranceHere(); if (en === 'town' || en === 'prev' || b.world.town) b.mobileAct(); else b.onKey('H'); }); e.dataset.id = 'town'; } // 任务C：在起点入口=回城/上一层，野外其余位置=用回城卷 icon('⚙', '设置', 'ESCAPE', 'settings');
-    // feat/float-joystick：浮动摇杆。左半屏（顶栏以下）任意位置按下画布即在按下点出现底盘，拖动方向=移动方向，松手消失并停止。
-    // 只在 window 捕获阶段拦「落在画布上」的按下：DOM 按钮（药水栏/顶栏/技能/攻击/日志等）事件目标不是画布，天然不触发摇杆，点击区不变；
-    // 画布上的可点物（传送门、城内 NPC/城门，walk 背景除外）由 b.joyBlockedAt 命中测试放行给 Phaser；面板/弹窗打开（#mhud.off 或 b 非 play）不响应。
+    // feat/float-joystick：浮动摇杆。左半屏（顶栏以下）轻点/短按交给卡牌选合击目标，拖动超过 JOY_DRAG_PX 才在按下点出底盘；拖动方向=移动方向，松手消失并停止。
+    // 只在 window 捕获阶段观察「落在画布上」的按下：DOM 按钮（药水栏/顶栏/技能/攻击/日志等）事件目标不是画布，天然不触发摇杆，点击区不变；
+    // 画布上的可点物（传送门、城内 NPC/城门，walk 背景除外）由 b.joyBlockedAt 命中测试放行给 Phaser（按下点在这些物体上则不出摇杆）；面板/弹窗打开（#mhud.off 或 b 非 play）不响应。
     // 多点触控按 pointerId 区分：摇杆只认首个指头，其余手指照常点右侧按钮。超出半径：拇指钳在半径边上，底盘不跟随。
     const joy = this.el('div', r, 'ctl'); joy.id = 'mh-joy'; this.el('div', joy, 'hint').innerHTML = '◀ ▶<br>移动';
     const base = this.el('div', joy, 'base'); const knob = this.el('div', base, 'knob');
-    let pid = -1, ox = 0, oy = 0;
+    let pid = -1, ox = 0, oy = 0, pend = -1, px = 0, py = 0;
     const mv = (e: PointerEvent) => {
       const [x, y] = joyClamp(e.clientX - ox, e.clientY - oy); knob.style.transform = `translate(${x}px,${y}px)`;
       [this.dx, this.dy] = joyDir(x, y);
     };
-    const end = (e: PointerEvent) => { if (e.pointerId !== pid) return; e.stopImmediatePropagation(); pid = -1; this.dx = this.dy = 0; knob.style.transform = ''; joy.classList.remove('act'); };
+    const end = (e: PointerEvent) => {
+      if (e.pointerId === pend) pend = -1;
+      if (e.pointerId !== pid) return;
+      e.stopImmediatePropagation(); pid = -1; this.dx = this.dy = 0; knob.style.transform = ''; joy.classList.remove('act');
+    };
     const cv = () => b.game.canvas;
+    const canStart = (e: PointerEvent) => e.target === cv() && !r.classList.contains('off') && !this.ovw && r.isConnected
+      && inJoyZone(e.clientX, e.clientY, window.innerWidth) && !b.joyBlockedAt?.(e.clientX, e.clientY);
+    const arm = (e: PointerEvent) => {
+      e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault();
+      pid = e.pointerId; pend = -1; ox = px; oy = py;
+      base.style.left = ox + 'px'; base.style.top = oy + 'px'; joy.classList.add('act'); mv(e);
+    };
     const sig = { capture: true, signal: this.joyAc.signal };
     window.addEventListener('pointerdown', e => {
-      if (pid >= 0 || e.target !== cv() || r.classList.contains('off') || this.ovw || !r.isConnected) return;
-      if (!inJoyZone(e.clientX, e.clientY, window.innerWidth) || b.joyBlockedAt?.(e.clientX, e.clientY)) return;
-      e.stopImmediatePropagation(); e.preventDefault(); pid = e.pointerId; ox = e.clientX; oy = e.clientY;
-      base.style.left = ox + 'px'; base.style.top = oy + 'px'; joy.classList.add('act'); mv(e);
+      if (pid >= 0 || pend >= 0) return;
+      if (!canStart(e)) return;
+      // 轻点不拦事件、不出摇杆，让 CardView pointerdown 能选合击目标
+      pend = e.pointerId; px = e.clientX; py = e.clientY;
     }, sig);
-    window.addEventListener('pointermove', e => { if (e.pointerId === pid) { e.stopImmediatePropagation(); mv(e); } }, sig);
+    window.addEventListener('pointermove', e => {
+      if (e.pointerId === pid) { e.stopImmediatePropagation(); mv(e); return; }
+      if (e.pointerId === pend && joyDragged(e.clientX - px, e.clientY - py)) arm(e);
+    }, sig);
     window.addEventListener('pointerup', end, sig); window.addEventListener('pointercancel', end, sig);
-    this.joyEnd = () => { if (pid >= 0) end({ pointerId: pid, stopImmediatePropagation() {} } as any); };
+    this.joyEnd = () => { pend = -1; if (pid >= 0) end({ pointerId: pid, stopImmediatePropagation() {} } as any); };
     // 右下：互动（传送/对话）+ 技能弧 + 自动 + 药水 + 合击
     this.act = this.btn(r, '进入', () => b.mobileAct()); this.act.id = 'mh-act'; this.act.classList.add('ctl');
     this.auto = this.btn(r, '', () => { Settings.autoAttack = !Settings.autoAttack; Settings.save(); }); this.auto.id = 'mh-auto'; this.auto.classList.add('ctl');
