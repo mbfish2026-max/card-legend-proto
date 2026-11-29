@@ -82,8 +82,9 @@ function onFirstTouchMobile() {
   armMobileFill();
   const title = game.scene.getScene('Title') as TitleScene;
   if (title?.sys.isActive()) (title as any).onMobileMode?.();
-  const ui = game.scene.getScene('UI');
-  if (ui?.sys.isActive() && !(ui as any).mhud) { ui.scene.stop('UI'); ui.scene.launch('UI'); }
+  // 必须从 Battle 的 ScenePlugin 停/启 UI：从 UI 自己 stop 后再 launch，插件已在关闭，MobileHud 挂不上
+  const ui = game.scene.getScene('UI'), battle = game.scene.getScene('Battle');
+  if (battle?.sys.isActive() && ui && !(ui as any).mhud) { battle.scene.stop('UI'); battle.scene.launch('UI'); }
 }
 if (IS_MOBILE) game.events.once('ready', armMobileFill);
 (window as any).__applyFill = applyFill; (window as any).__render = Render;
