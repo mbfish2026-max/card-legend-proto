@@ -62,6 +62,9 @@ export function sfx(s: Phaser.Scene, id: string, volume = 0.6) { try { if (s.cac
 /** 标题：新游戏 / 继续 / 设置；新游戏后进入职业选择 */
 export class TitleScene extends Phaser.Scene {
   layer?: Phaser.GameObjects.Container;
+  /** 当前子页，首次触摸切到手机模式时按此重排 */
+  page: 'menu' | 'slots' | 'settings' | 'class' | 'load' | '' = '';
+  private mobileAdapted = false;
   constructor() { super('Title'); }
   preload() {
     const bar = this.add.rectangle(340, 360, 0, 16, 0xd4a64a).setOrigin(0, 0.5);
@@ -81,16 +84,40 @@ export class TitleScene extends Phaser.Scene {
     // 调试/截图参数：?class=mage&floor=3 直接进入战斗；?title=class 直接显示职业选择
     if (qs.has('class') || qs.has('floor')) { this.startBattle({ cls: (qs.get('class') as ClassId) || 'warrior' }); return; }
     playMusic(this, 'title');
-    if (this.textures.exists('bg_floor1')) this.add.image(640, 360, 'bg_floor1').setDisplaySize(Render.lw > 1280 ? MAX_LW : 1280, Render.lw > 1280 ? 720 * MAX_LW / 1280 : 720).setTint(0x777777); // 手机铺满：按最宽比例 cover，电脑只露中间 1280（裁切）
-    this.add.rectangle(640, 360, Render.lw > 1280 ? MAX_LW : 1280, 720, 0x000000, 0.35);
-    txt(this, 640, 120, '卡 牌 传 奇', 72, '#ffd24a', { fontStyle: 'bold', strokeThickness: 8 }).setOrigin(0.5);
-    txt(this, 640, 190, IS_MOBILE ? '横版卡牌动作 · 原型（触屏：屏幕虚拟按键操作）' : '横版卡牌动作 · 原型', 20, '#e8d8b0').setOrigin(0.5);
-    if (!IS_MOBILE) txt(this, 640, 218, 'A/D 移动（可后退） · W/空格 传送门 · S 回上层 · F1-F5 技能 · 1-4 药水 · B 背包 · T 商人', 15, '#bfb39a').setOrigin(0.5);
+    if (this.textures.exists('bg_floor1')) this.add.image(640, 360, 'bg_floor1').setDisplaySize(Render.lw > 1280 ? MAX_LW : 1280, Render.lw > 1280 ? 720 * MAX_LW / 1280 : 720).setTint(0x777777).setName('titleBg'); // 手机铺满：按最宽比例 cover，电脑只露中间 1280（裁切）
+    this.add.rectangle(640, 360, Render.lw > 1280 ? MAX_LW : 1280, 720, 0x000000, 0.35).setName('titleDim');
+    txt(this, 640, 120, '卡 牌 传 奇', 72, '#ffd24a', { fontStyle: 'bold', strokeThickness: 8 }).setOrigin(0.5).setName('titleMain');
+    txt(this, 640, 190, IS_MOBILE ? '横版卡牌动作 · 原型（触屏：屏幕虚拟按键操作）' : '横版卡牌动作 · 原型', 20, '#e8d8b0').setOrigin(0.5).setName('titleSub');
+    if (!IS_MOBILE) txt(this, 640, 218, 'A/D 移动（可后退） · W/空格 传送门 · S 回上层 · F1-F5 技能 · 1-4 药水 · B 背包 · T 商人', 15, '#bfb39a').setOrigin(0.5).setName('titleKeys');
+    this.events.on('fill-resize', () => this.adaptFill());
     if (this.game.registry.get('openSlots')) { this.game.registry.set('openSlots', false); this.slotsScreen(); }
     else if (qs.get('title') === 'class') this.classSelect(); else this.mainMenu();
   }
+  /** 逻辑宽变化时把标题背景铺到新宽度（旋转 / 首次触摸 reflow 共用） */
+  adaptFill() {
+    const cover = Render.lw > 1280, bw = cover ? MAX_LW : 1280, bh = cover ? 720 * MAX_LW / 1280 : 720;
+    const bg = this.children.getByName('titleBg') as Phaser.GameObjects.Image | undefined;
+    if (bg?.setDisplaySize) bg.setDisplaySize(bw, bh);
+    const dim = this.children.getByName('titleDim') as Phaser.GameObjects.Rectangle | undefined;
+    if (dim?.setSize) dim.setSize(bw, 720);
+  }
+  /** 首次触摸才切到手机模式：立刻改副标题/隐藏键位说明，并按当前子页重算点击区 */
+  onMobileMode() {
+    if (this.mobileAdapted || !this.sys.isActive()) return;
+    this.mobileAdapted = true;
+    this.adaptFill();
+    const sub = this.children.getByName('titleSub') as Phaser.GameObjects.Text | undefined;
+    if (sub) sub.setText('横版卡牌动作 · 原型（触屏：屏幕虚拟按键操作）');
+    const keys = this.children.getByName('titleKeys') as Phaser.GameObjects.Text | undefined;
+    if (keys) keys.setVisible(false);
+    if (this.page === 'menu') this.mainMenu();
+    else if (this.page === 'slots') this.slotsScreen();
+    else if (this.page === 'settings') this.settings();
+    else if (this.page === 'class') this.classSelect();
+  }
   clear() { this.layer?.destroy(true); this.layer = this.add.container(0, 0); return this.layer; }
   mainMenu() {
+    this.page = 'menu';
     const L = this.clear(), has = SaveStore.has(), save = SaveStore.load();
     // 新游戏不覆盖当前槽：当前槽有存档时换到第一个空槽；全满则去存档位界面选择
     L.add([...button(this, 640, 320, 280, 56, '新 游 戏', () => { if (has) { const e = Slots.firstEmpty(); if (!e) { this.slotsScreen('存档位已满：请先删除一个存档'); return; } Slots.select(e); } this.classSelect(); })]);
@@ -118,6 +145,7 @@ export class TitleScene extends Phaser.Scene {
   }
   setCls: ClassId = 'warrior';
   settings() {
+    this.page = 'settings';
     const L = this.clear();
     const H = 580, top = Math.max(40, 360 - H / 2);
     L.add(frameBg(this, 'panel_frame', 640, 300, 640, H, { fill: 0x15100b, alpha: 0.97, stroke: 0xd4a64a, sw: 3 }).setName('panelBg'));
@@ -129,6 +157,7 @@ export class TitleScene extends Phaser.Scene {
   }
   /** 多存档位：选择/新建/删除（二次确认）/改名；每格显示职业、等级、层数、最后游玩、游玩时长 */
   slotsScreen(note = '', armDel = 0) {
+    this.page = 'slots';
     const L = this.clear(), list = Slots.list(), rowH = Math.min(84, 520 / list.length), top = 100;
     // B3：面板上移 15（60~700），「返回」完整落在面板与屏幕内；手机（标题页不放大，1 逻辑 px≈0.54 CSS px）字号提到 ≥12 CSS px 并提高对比度
     const fN = IS_MOBILE ? 24 : 18, fS = IS_MOBILE ? 22 : 14;
@@ -149,6 +178,7 @@ export class TitleScene extends Phaser.Scene {
     L.add([...button(this, 640, 668, 160, 40, '返回', () => this.mainMenu(), IS_MOBILE ? 22 : 16)]);
   }
   classSelect() {
+    this.page = 'class';
     const L = this.clear();
     L.add(txt(this, 640, 250, '选择职业', 30, '#ffe8a0', { fontStyle: 'bold' }).setOrigin(0.5));
     CLASS_IDS.forEach((id, i) => {

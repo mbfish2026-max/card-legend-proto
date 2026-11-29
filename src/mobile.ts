@@ -17,9 +17,17 @@ export function detectMobile(w: Window = window): boolean {
 /** 运行期可变（ES live binding）：首次真实触摸时会自动切到手机模式，防止检测失败导致无按键 */
 export let IS_MOBILE = typeof window !== 'undefined' && detectMobile();
 function forced() { const q = new URLSearchParams(location.search); return q.has('mobile'); }
+/** main.ts 注册：首次触摸切到手机模式后立刻走现有 reflow（逻辑宽、相机、HUD），不要等下一次 resize */
+let onMobileEnabled: () => void = () => {};
+export function setMobileEnabledHook(fn: () => void) { onMobileEnabled = fn; }
 export function enableMobileOnTouch() {
   if (IS_MOBILE || forced()) return;
-  const on = () => { window.removeEventListener('touchstart', on); if (IS_MOBILE) return; IS_MOBILE = true; (window as any).__mobile = true; setupMobile(); };
+  const on = () => {
+    window.removeEventListener('touchstart', on);
+    if (IS_MOBILE) return;
+    IS_MOBILE = true; (window as any).__mobile = true; setupMobile();
+    onMobileEnabled();
+  };
   window.addEventListener('touchstart', on, { passive: true });
 }
 

@@ -3,7 +3,7 @@ import Phaser from 'phaser';
 import { TitleScene } from './scenes/TitleScene';
 import { BattleScene } from './scenes/BattleScene';
 import { UIScene } from './scenes/UIScene';
-import { IS_MOBILE, setupMobile, enableMobileOnTouch } from './mobile';
+import { IS_MOBILE, setupMobile, enableMobileOnTouch, setMobileEnabledHook } from './mobile';
 import { Settings } from './settings';
 import { FxQuality } from './ui/Fx';
 import { Render, resolveResK, LOGIC_W, LOGIC_H, logicWidthFor, fixedShiftX, textResolution, uiTextScale } from './render';
@@ -12,6 +12,7 @@ Settings.applyZoom();
 // 虚拟按键：手机端 showPadMobile===null 即默认开（Settings.wantPad），不写死进存档，避免电脑设置污染手机
 if (Settings.lowFx === null) Settings.lowFx = IS_MOBILE;
 FxQuality.low = !!Settings.lowFx;
+const startedAsMobile = IS_MOBILE;
 setupMobile(); enableMobileOnTouch();
 // 画质：画布 = 逻辑宽 k×720k，各场景相机 zoom=k 居中，逻辑坐标不变。文字分辨率见 textResolution（含面板缩放和画布到设备像素的放大），不是只按 k。
 const K = Render.k = resolveResK(Settings.res, window.devicePixelRatio || 1, window.innerWidth, window.innerHeight, IS_MOBILE);
@@ -66,7 +67,25 @@ function applyFill() {
   game.scale.refresh(); // 地址栏收起/展开：父容器尺寸变了也要重算 FIT
   for (const sc of game.scene.getScenes(true)) fitCam(sc);
 }
-if (IS_MOBILE) game.events.once('ready', () => { for (const sc of game.scene.scenes) { sc.sys.events.on('create', () => fitCam(sc)); sc.sys.events.on('preupdate', () => shiftFixed(sc.children.list)); } });
+/** 手机铺满相机钩子（幂等）。开局已是手机，或首次触摸才切到手机模式时都走这里。 */
+let fillArmed = false;
+function armMobileFill() {
+  if (fillArmed) return;
+  fillArmed = true;
+  for (const sc of game.scene.scenes) {
+    sc.sys.events.on('create', () => fitCam(sc));
+    sc.sys.events.on('preupdate', () => shiftFixed(sc.children.list));
+  }
+}
+/** 首次触摸切手机：重排已在场的标题页，战斗中把桌面 HUD 换成 MobileHud（未换过才重启 UI） */
+function onFirstTouchMobile() {
+  armMobileFill();
+  const title = game.scene.getScene('Title') as TitleScene;
+  if (title?.sys.isActive()) (title as any).onMobileMode?.();
+  const ui = game.scene.getScene('UI');
+  if (ui?.sys.isActive() && !(ui as any).mhud) { ui.scene.stop('UI'); ui.scene.launch('UI'); }
+}
+if (IS_MOBILE) game.events.once('ready', armMobileFill);
 (window as any).__applyFill = applyFill; (window as any).__render = Render;
 (window as any).__game = game; (window as any).__mobile = IS_MOBILE;
 // 画布创建后再应用一次缩放
@@ -82,5 +101,10 @@ window.visualViewport?.addEventListener('resize', reflow);
 window.addEventListener('pageshow', reflowLate);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) reflowLate(); });
 game.events.once('ready', reflowLate);
+// 首次触摸才切到手机模式：立刻走现有 reflow（逻辑宽、相机、HUD），不要等下一次 resize。
+// 不另挂监听，避免和旋转 / visualViewport / 刘海安全区打架。若触摸发生在 hook 注册前，ready 时补一次。
+setMobileEnabledHook(() => { onFirstTouchMobile(); reflow(); });
+game.events.once('ready', () => { if (IS_MOBILE && !startedAsMobile) { onFirstTouchMobile(); reflow(); } });
+(window as any).__reflow = reflow;
 // R10：生产环境注册 Service Worker（重复访问走缓存）
 if (import.meta.env.PROD && 'serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js').catch(() => {}));
